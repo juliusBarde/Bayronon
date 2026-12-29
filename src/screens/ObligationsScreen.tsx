@@ -7,6 +7,7 @@ import { useObligationsStore } from '../store/obligationsStore';
 import { colors } from '../theme/colors';
 import { OBLIGATION_CATEGORIES } from '../utils/category';
 import { CATEGORY_ICONS, SUBCATEGORY_ICONS } from '../components/form/categoryIcons';
+import { formatCents } from '../utils/amount';
 
 export default function ObligationsScreen() {
   const isDark = useThemeStore((s) => s.isDark);
@@ -101,7 +102,7 @@ export default function ObligationsScreen() {
               </Text>
             </View>
             <Text className="ml-3 text-[15px] font-bold" style={{ color: theme.text }}>
-              ₱{(obligation.amountCents / 100).toFixed(2)}
+              ₱{formatCents(obligation.amountCents)}
             </Text>
           </View>
         );

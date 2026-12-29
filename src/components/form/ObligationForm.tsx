@@ -8,6 +8,8 @@ import { colors } from '../../theme/colors';
 import { OBLIGATION_CATEGORIES } from '../../utils/category';
 import type { CategorySelection } from '../../utils/category';
 import type { Recurrence } from '../../utils/constants';
+import { addThousandsSeparators, getAmountCaret, sanitizeAmount } from '../../utils/amount';
+import { getDefaultPaymentPriority } from '../../utils/paymentPriority';
 import type { AmountVariability, NewObligation, PaymentPriority } from '../../models';
 import { useObligationsStore } from '../../store/obligationsStore';
 import { CATEGORY_ICONS, SUBCATEGORY_ICONS } from './categoryIcons';
@@ -24,10 +26,34 @@ const AMOUNT_VARIABILITY_OPTIONS: { value: AmountVariability; label: string }[] 
   { value: 'variable', label: 'Variable' },
 ];
 
-const PAYMENT_PRIORITY_OPTIONS: { value: PaymentPriority; label: string }[] = [
-  { value: 'cannot_delay', label: 'Cannot be delayed' },
-  { value: 'late_fee', label: 'Late fee applies' },
-  { value: 'can_delay', label: 'Can be delayed' },
+const PAYMENT_PRIORITY_OPTIONS: {
+  value: PaymentPriority;
+  label: string;
+  description: string;
+  icon: 'priority-high' | 'schedule' | 'event-available';
+  color: string;
+}[] = [
+  {
+    value: 'cannot_delay',
+    label: 'No',
+    description: 'Must be paid by the due date',
+    icon: 'priority-high',
+    color: '#EF4444',
+  },
+  {
+    value: 'late_fee',
+    label: 'Yes, with a fee',
+    description: 'Paying late costs extra',
+    icon: 'schedule',
+    color: '#F59E0B',
+  },
+  {
+    value: 'can_delay',
+    label: 'Yes, no fee',
+    description: 'Safe to move if money is tight',
+    icon: 'event-available',
+    color: '#22C55E',
+  },
 ];
 
 type Field = 'amount' | 'name' | 'dueDate';
@@ -63,6 +89,14 @@ function formatDueDate(value: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+// Browsers move the caret to the end when separators change the value, so put it back afterwards.
+function keepWebAmountCaret(target: unknown): void {
+  const input = target as HTMLInputElement;
+  const formatted = addThousandsSeparators(sanitizeAmount(input.value));
+  const caret = getAmountCaret(input.value, input.selectionStart ?? input.value.length, formatted);
+  queueMicrotask(() => input.setSelectionRange(caret, caret));
+}
+
 export default function ObligationForm({ onSaved }: ObligationFormProps) {
   const isDark = useThemeStore((s) => s.isDark);
   const theme = isDark ? colors.dark : colors.light;
@@ -71,7 +105,7 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [amountVariability, setAmountVariability] = useState<AmountVariability>('fixed');
-  const [paymentPriority, setPaymentPriority] = useState<PaymentPriority>('cannot_delay');
+  const [paymentPriorityOverride, setPaymentPriorityOverride] = useState<PaymentPriority | null>(null);
   const [dueDate, setDueDate] = useState('');
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selection, setSelection] = useState<CategorySelection | null>(null);
@@ -88,6 +122,7 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
   const categoryLabel = selectedCategory
     ? `${selectedCategory.label}${selection?.subcategory ? ` › ${selection.subcategory}` : ''}`
     : 'Select category';
+  const paymentPriority = paymentPriorityOverride ?? getDefaultPaymentPriority(selection);
 
   const surface = { backgroundColor: theme.card, borderColor: theme.cardBorder };
   const selectedOptionBackground = `${theme.accent}26`;
@@ -163,7 +198,7 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
     setName('');
     setAmount('');
     setAmountVariability('fixed');
-    setPaymentPriority('cannot_delay');
+    setPaymentPriorityOverride(null);
     setDueDate('');
     setShowDatePicker(false);
     setSelection(null);
@@ -226,9 +261,10 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
             style={[styles.amountInput, { color: theme.text }]}
             placeholder="0.00"
             keyboardType="decimal-pad"
-            value={amount}
+            value={addThousandsSeparators(amount)}
+            onChange={Platform.OS === 'web' ? (event) => keepWebAmountCaret(event.target) : undefined}
             onChangeText={(text) => {
-              setAmount(text.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'));
+              setAmount(sanitizeAmount(text));
               setSaveError(null);
             }}
           />
@@ -338,29 +374,55 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
         </View>
       </View>
 
-      <Text className="mb-3 mt-6 text-[15px] font-bold" style={{ color: theme.text }}>Payment priority</Text>
-      <View className="rounded-2xl border p-1" style={surface}>
+      <View className="mb-3 mt-6">
+        <Text className="text-[15px] font-bold" style={{ color: theme.text }}>Can this be paid late?</Text>
+        {selectedCategory && paymentPriorityOverride === null && (
+          <Text className="mt-1 text-[12px]" style={{ color: theme.textSecondary }}>
+            {`Suggested for ${selection?.subcategory ?? selectedCategory.label}. You can change it.`}
+          </Text>
+        )}
+      </View>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Can this be paid late?"
+        className="rounded-2xl border p-1"
+        style={surface}
+      >
         {PAYMENT_PRIORITY_OPTIONS.map((option) => {
           const selected = paymentPriority === option.value;
           return (
             <Pressable
               key={option.value}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              aria-selected={selected}
-              className="rounded-xl px-4 py-2.5"
+              accessibilityRole="radio"
+              accessibilityLabel={`${option.label}. ${option.description}`}
+              accessibilityState={{ checked: selected }}
+              aria-checked={selected}
+              className="flex-row items-center rounded-xl px-3 py-2.5"
               style={{ backgroundColor: selected ? selectedOptionBackground : 'transparent' }}
               onPress={() => {
-                setPaymentPriority(option.value);
+                setPaymentPriorityOverride(option.value);
                 setSaveError(null);
               }}
             >
-              <Text
-                className="text-[13px] font-semibold"
-                style={{ color: selected ? selectedOptionText : theme.textSecondary }}
+              <View
+                className="h-9 w-9 items-center justify-center rounded-full"
+                style={{ backgroundColor: `${option.color}26` }}
               >
-                {option.label}
-              </Text>
+                <MaterialIcons name={option.icon} size={20} color={option.color} />
+              </View>
+              <View className="ml-3 flex-1">
+                <Text className="text-[14px] font-semibold" style={{ color: theme.text }}>
+                  {option.label}
+                </Text>
+                <Text className="mt-0.5 text-[12px]" style={{ color: theme.textSecondary }}>
+                  {option.description}
+                </Text>
+              </View>
+              <MaterialIcons
+                name={selected ? 'radio-button-checked' : 'radio-button-unchecked'}
+                size={22}
+                color={selected ? theme.accent : theme.textTertiary}
+              />
             </Pressable>
           );
         })}
