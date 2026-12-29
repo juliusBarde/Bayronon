@@ -1,10 +1,111 @@
-import { Text, View } from 'react-native';
+import { useCallback } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import MaterialIcons from '@expo/vector-icons/build/MaterialIcons';
+import { useFocusEffect } from '@react-navigation/native';
+import { useThemeStore } from '../store/themeStore';
+import { useObligationsStore } from '../store/obligationsStore';
+import { colors } from '../theme/colors';
+import { OBLIGATION_CATEGORIES } from '../utils/category';
+import { CATEGORY_ICONS, SUBCATEGORY_ICONS } from '../components/form/categoryIcons';
 
 export default function ObligationsScreen() {
+  const isDark = useThemeStore((s) => s.isDark);
+  const theme = isDark ? colors.dark : colors.light;
+  const obligations = useObligationsStore((s) => s.obligations);
+  const isLoading = useObligationsStore((s) => s.isLoading);
+  const error = useObligationsStore((s) => s.error);
+  const load = useObligationsStore((s) => s.load);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
+
   return (
-    <View className="flex-1 items-center justify-center bg-slate-100">
-      <Text className="text-3xl font-bold text-slate-800">Obligations</Text>
-      <Text className="mt-2 text-base text-slate-500">Empty page</Text>
-    </View>
+    <ScrollView
+      className="flex-1"
+      style={{ backgroundColor: theme.background }}
+      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: 20, paddingBottom: 24 }}
+    >
+      <Text className="mb-4 text-[22px] font-bold" style={{ color: theme.text }}>
+        Your obligations
+      </Text>
+
+      {error && (
+        <View className="mb-4 rounded-2xl border p-4" style={{ backgroundColor: theme.card, borderColor: theme.cardBorder }}>
+          <Text accessibilityRole="alert" className="text-[14px]" style={{ color: '#EF4444' }}>
+            {error}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            className="mt-3 self-start rounded-xl px-4 py-2"
+            style={{ backgroundColor: theme.elevated }}
+            onPress={() => void load()}
+          >
+            <Text className="text-[13px] font-semibold" style={{ color: theme.text }}>
+              Retry
+            </Text>
+          </Pressable>
+        </View>
+      )}
+
+      {isLoading && obligations.length === 0 && (
+        <View className="flex-1 items-center justify-center py-12">
+          <ActivityIndicator color={theme.accent} />
+        </View>
+      )}
+
+      {!isLoading && !error && obligations.length === 0 && (
+        <View className="flex-1 items-center justify-center py-12">
+          <MaterialIcons name="account-balance-wallet" size={40} color={theme.textTertiary} />
+          <Text className="mt-3 text-[15px] font-semibold" style={{ color: theme.text }}>
+            No obligations saved yet
+          </Text>
+          <Text className="mt-1 text-center text-[13px]" style={{ color: theme.textSecondary }}>
+            Add an obligation and it will appear here.
+          </Text>
+        </View>
+      )}
+
+      {obligations.map((obligation) => {
+        const category = OBLIGATION_CATEGORIES.find((item) => item.value === obligation.category);
+        const categoryIcon = CATEGORY_ICONS[obligation.category];
+        const iconName = obligation.subcategory
+          ? SUBCATEGORY_ICONS[obligation.subcategory]
+          : categoryIcon.name;
+
+        return (
+          <View
+            key={obligation.id}
+            className="mb-3 flex-row items-center rounded-2xl border p-4"
+            style={{ backgroundColor: theme.card, borderColor: theme.cardBorder }}
+          >
+            <View
+              className="mr-3 h-11 w-11 items-center justify-center rounded-full"
+              style={{ backgroundColor: `${categoryIcon.color}26` }}
+            >
+              <MaterialIcons name={iconName} size={21} color={categoryIcon.color} />
+            </View>
+            <View className="min-w-0 flex-1">
+              <Text className="text-[15px] font-semibold" numberOfLines={1} style={{ color: theme.text }}>
+                {obligation.name}
+              </Text>
+              <Text className="mt-0.5 text-[12px]" numberOfLines={1} style={{ color: theme.textSecondary }}>
+                {category?.label ?? obligation.category}
+                {obligation.subcategory ? ` · ${obligation.subcategory}` : ''}
+              </Text>
+              <Text className="mt-1 text-[11px]" style={{ color: theme.textTertiary }}>
+                {obligation.dueDate ? `Due ${obligation.dueDate} · ` : ''}
+                Repeats {obligation.recurrence}
+              </Text>
+            </View>
+            <Text className="ml-3 text-[15px] font-bold" style={{ color: theme.text }}>
+              ₱{(obligation.amountCents / 100).toFixed(2)}
+            </Text>
+          </View>
+        );
+      })}
+    </ScrollView>
   );
 }

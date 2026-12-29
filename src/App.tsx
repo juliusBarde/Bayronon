@@ -172,7 +172,11 @@ export default function App() {
         />
       </Tab.Navigator>
     </NavigationContainer>
-    <AddBottomSheet ref={addSheetRef} onClose={() => {}} />
+    <AddBottomSheet
+      ref={addSheetRef}
+      onClose={() => {}}
+      onSaved={() => addSheetRef.current?.dismiss()}
+    />
     </BottomSheetModalProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>

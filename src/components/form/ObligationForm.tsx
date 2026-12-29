@@ -1,10 +1,459 @@
-import { Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BottomSheetModal, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import MaterialIcons from '@expo/vector-icons/build/MaterialIcons';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { useThemeStore } from '../../store/themeStore';
+import { colors } from '../../theme/colors';
+import { OBLIGATION_CATEGORIES } from '../../utils/category';
+import type { CategorySelection } from '../../utils/category';
+import type { Recurrence } from '../../utils/constants';
+import type { AmountVariability, NewObligation, PaymentPriority } from '../../models';
+import { useObligationsStore } from '../../store/obligationsStore';
+import { CATEGORY_ICONS, SUBCATEGORY_ICONS } from './categoryIcons';
+import CategoryPickerSheet from './CategoryPickerSheet';
 
-export default function ObligationForm() {
-  return (
-    <View className="flex-1 items-center justify-center bg-slate-100">
-      <Text className="text-3xl font-bold text-slate-800">Bills</Text>
-      <Text className="mt-2 text-base text-slate-500">Empty page</Text>
+const RECURRENCE_OPTIONS: { value: Recurrence['type']; label: string }[] = [
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'yearly', label: 'Yearly' },
+];
+
+const AMOUNT_VARIABILITY_OPTIONS: { value: AmountVariability; label: string }[] = [
+  { value: 'fixed', label: 'Fixed' },
+  { value: 'variable', label: 'Variable' },
+];
+
+const PAYMENT_PRIORITY_OPTIONS: { value: PaymentPriority; label: string }[] = [
+  { value: 'cannot_delay', label: 'Cannot be delayed' },
+  { value: 'late_fee', label: 'Late fee applies' },
+  { value: 'can_delay', label: 'Can be delayed' },
+];
+
+type Field = 'amount' | 'name' | 'dueDate';
+
+// BottomSheetTextInput throws on blur under react-native-web.
+const Input = Platform.OS === 'web' ? TextInput : BottomSheetTextInput;
+
+interface ObligationFormProps {
+  onSaved: () => void;
+}
+
+function isValidDueDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const parsedDate = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === value;
+}
+
+function parseDueDate(value: string): Date {
+  if (isValidDueDate(value)) {
+    const [year, month, day] = value.split('-').map(Number);
+    return new Date(year, month - 1, day);
+  }
+  return new Date();
+}
+
+function formatDueDate(value: Date): string {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export default function ObligationForm({ onSaved }: ObligationFormProps) {
+  const isDark = useThemeStore((s) => s.isDark);
+  const theme = isDark ? colors.dark : colors.light;
+  const addObligation = useObligationsStore((s) => s.add);
+
+  const [name, setName] = useState('');
+  const [amount, setAmount] = useState('');
+  const [amountVariability, setAmountVariability] = useState<AmountVariability>('fixed');
+  const [paymentPriority, setPaymentPriority] = useState<PaymentPriority>('cannot_delay');
+  const [dueDate, setDueDate] = useState('');
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [selection, setSelection] = useState<CategorySelection | null>(null);
+  const [recurrence, setRecurrence] = useState<Recurrence['type']>('monthly');
+  const [focused, setFocused] = useState<Field | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const categorySheetRef = useRef<BottomSheetModal>(null);
+  const selectedCategory = OBLIGATION_CATEGORIES.find((option) => option.value === selection?.category);
+  const categoryIcon = CATEGORY_ICONS[selection?.category ?? 'other'];
+  const categoryIconName = selection?.subcategory
+    ? SUBCATEGORY_ICONS[selection.subcategory]
+    : categoryIcon.name;
+  const categoryLabel = selectedCategory
+    ? `${selectedCategory.label}${selection?.subcategory ? ` › ${selection.subcategory}` : ''}`
+    : 'Select category';
+
+  const surface = { backgroundColor: theme.card, borderColor: theme.cardBorder };
+  const selectedOptionBackground = `${theme.accent}26`;
+  const selectedOptionText = isDark ? theme.incomeColor : theme.accent;
+
+  const inputProps = (field: Field) => ({
+    placeholderTextColor: theme.textTertiary,
+    selectionColor: theme.accent,
+    onFocus: () => setFocused(field),
+    onBlur: () => setFocused(null),
+  });
+
+  const handleSave = async () => {
+    if (isSaving) {
+      return;
+    }
+
+    const trimmedName = name.trim();
+    const trimmedAmount = amount.trim();
+    const normalizedDueDate = dueDate.trim();
+
+    if (!trimmedName) {
+      setSaveError('Enter an obligation name.');
+      return;
+    }
+
+    if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(trimmedAmount)) {
+      setSaveError('Enter a valid amount with up to 2 decimal places.');
+      return;
+    }
+
+    const parsedAmount = Number(trimmedAmount);
+    const amountCents = Math.round(parsedAmount * 100);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !Number.isSafeInteger(amountCents)) {
+      setSaveError('Enter an amount greater than zero.');
+      return;
+    }
+
+    if (!selection) {
+      setSaveError('Select a category.');
+      return;
+    }
+
+    if (normalizedDueDate && !isValidDueDate(normalizedDueDate)) {
+      setSaveError('Enter a valid due date in YYYY-MM-DD format.');
+      return;
+    }
+
+    const input: NewObligation = {
+      name: trimmedName,
+      amountCents,
+      amountVariability,
+      paymentPriority,
+      dueDate: normalizedDueDate || null,
+      recurrence,
+      category: selection.category,
+      subcategory: selection.subcategory,
+    };
+
+    setIsSaving(true);
+    setSaveError(null);
+    Keyboard.dismiss();
+
+    try {
+      await addObligation(input);
+    } catch (error) {
+      setSaveError(error instanceof Error ? `Unable to save obligation: ${error.message}` : 'Unable to save obligation.');
+      return;
+    } finally {
+      setIsSaving(false);
+    }
+
+    setName('');
+    setAmount('');
+    setAmountVariability('fixed');
+    setPaymentPriority('cannot_delay');
+    setDueDate('');
+    setShowDatePicker(false);
+    setSelection(null);
+    setRecurrence('monthly');
+    onSaved();
+  };
+
+  const fieldIcon = (field: Field, icon: 'edit' | 'event') => (
+    <View
+      className="h-10 w-10 items-center justify-center rounded-full"
+      style={{ backgroundColor: focused === field ? theme.accent : theme.elevated }}
+    >
+      <MaterialIcons name={icon} size={20} color={focused === field ? '#FFFFFF' : theme.textSecondary} />
     </View>
   );
+
+  return (
+    <>
+    <View>
+      <Text className="mb-2 text-[15px] font-bold" style={{ color: theme.text }}>Category *</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Select category"
+        accessibilityValue={{ text: selectedCategory ? categoryLabel : 'No category selected' }}
+        className="flex-row items-center rounded-2xl border px-4 py-3"
+        style={surface}
+        onPress={() => {
+          Keyboard.dismiss();
+          categorySheetRef.current?.present();
+        }}
+      >
+        <View
+          className="h-9 w-9 items-center justify-center rounded-full"
+          style={{ backgroundColor: `${categoryIcon.color}26` }}
+        >
+          <MaterialIcons name={categoryIconName} size={20} color={categoryIcon.color} />
+        </View>
+        <Text
+          className="ml-3 flex-1 text-[14px] font-medium"
+          style={{ color: selectedCategory ? theme.text : theme.textTertiary }}
+        >
+          {categoryLabel}
+        </Text>
+        <MaterialIcons name="chevron-right" size={20} color={theme.textTertiary} />
+      </Pressable>
+
+      <View
+        className="mt-3 rounded-2xl border px-5 py-4"
+        style={surface}
+      >
+        <Text className="text-[13px] font-medium" style={{ color: theme.text }}>Amount</Text>
+        <View
+          className="mt-2 flex-row items-center rounded-xl border px-3 py-2"
+          style={{ borderColor: focused === 'amount' ? theme.accent : theme.border }}
+        >
+          <Text className="text-[24px] font-bold" style={{ color: theme.text }}>₱</Text>
+          <Input
+            {...inputProps('amount')}
+            accessibilityLabel="Amount"
+            style={[styles.amountInput, { color: theme.text }]}
+            placeholder="0.00"
+            keyboardType="decimal-pad"
+            value={amount}
+            onChangeText={(text) => {
+              setAmount(text.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'));
+              setSaveError(null);
+            }}
+          />
+        </View>
+        <View
+          className="mt-3 flex-row rounded-xl border p-1"
+          style={{ backgroundColor: theme.background, borderColor: theme.border }}
+        >
+          {AMOUNT_VARIABILITY_OPTIONS.map((option) => {
+            const selected = amountVariability === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                accessibilityRole="button"
+                accessibilityLabel={`${option.label} amount`}
+                accessibilityState={{ selected }}
+                aria-selected={selected}
+                className="flex-1 items-center rounded-lg py-2.5"
+                style={{ backgroundColor: selected ? selectedOptionBackground : 'transparent' }}
+                onPress={() => {
+                  setAmountVariability(option.value);
+                  setSaveError(null);
+                }}
+              >
+                <Text
+                  className="text-[13px] font-semibold"
+                  style={{ color: selected ? selectedOptionText : theme.textSecondary }}
+                >
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      <View className="mt-3 rounded-2xl border px-4" style={surface}>
+        <View className="flex-row items-center py-3">
+          {fieldIcon('name', 'edit')}
+          <View className="ml-3 flex-1">
+            <Text className="text-[11px] font-medium" style={{ color: theme.textSecondary }}>Name</Text>
+            <Input
+              {...inputProps('name')}
+              accessibilityLabel="Name"
+              style={[styles.input, { color: theme.text }]}
+              placeholder="e.g. MERALCO"
+              value={name}
+              onChangeText={(text) => {
+                setName(text);
+                setSaveError(null);
+              }}
+            />
+          </View>
+        </View>
+        <View style={[styles.divider, { backgroundColor: theme.border }]} />
+        <View className="flex-row items-center py-3">
+          {fieldIcon('dueDate', 'event')}
+          <View className="ml-3 flex-1">
+            <Text className="text-[11px] font-medium" style={{ color: theme.textSecondary }}>Due date</Text>
+            {Platform.OS === 'web' ? (
+              <Input
+                {...inputProps('dueDate')}
+                accessibilityLabel="Due date"
+                style={[styles.input, { color: theme.text }]}
+                placeholder="YYYY-MM-DD"
+                keyboardType="numbers-and-punctuation"
+                maxLength={10}
+                value={dueDate}
+                onChangeText={(text) => {
+                  setDueDate(text);
+                  setSaveError(null);
+                }}
+              />
+            ) : (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Select due date"
+                  hitSlop={8}
+                  onPress={() => setShowDatePicker(true)}
+                >
+                  <Text
+                    style={[
+                      styles.input,
+                      { color: dueDate ? theme.text : theme.textTertiary },
+                    ]}
+                  >
+                    {dueDate || 'Select date'}
+                  </Text>
+                </Pressable>
+                {showDatePicker && (
+                  <DateTimePicker
+                    value={parseDueDate(dueDate)}
+                    mode="date"
+                    display="default"
+                    onValueChange={(_, selectedDate) => {
+                      setDueDate(formatDueDate(selectedDate));
+                      setSaveError(null);
+                      setShowDatePicker(false);
+                    }}
+                    onDismiss={() => setShowDatePicker(false)}
+                  />
+                )}
+              </>
+            )}
+          </View>
+        </View>
+      </View>
+
+      <Text className="mb-3 mt-6 text-[15px] font-bold" style={{ color: theme.text }}>Payment priority</Text>
+      <View className="rounded-2xl border p-1" style={surface}>
+        {PAYMENT_PRIORITY_OPTIONS.map((option) => {
+          const selected = paymentPriority === option.value;
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              aria-selected={selected}
+              className="rounded-xl px-4 py-2.5"
+              style={{ backgroundColor: selected ? selectedOptionBackground : 'transparent' }}
+              onPress={() => {
+                setPaymentPriority(option.value);
+                setSaveError(null);
+              }}
+            >
+              <Text
+                className="text-[13px] font-semibold"
+                style={{ color: selected ? selectedOptionText : theme.textSecondary }}
+              >
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <Text className="mb-3 mt-6 text-[15px] font-bold" style={{ color: theme.text }}>Repeats</Text>
+      <View className="flex-row rounded-2xl border p-1" style={surface}>
+        {RECURRENCE_OPTIONS.map((option) => {
+          const selected = recurrence === option.value;
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              aria-selected={selected}
+              className="flex-1 items-center rounded-xl py-2.5"
+              style={{ backgroundColor: selected ? selectedOptionBackground : 'transparent' }}
+              onPress={() => {
+                setRecurrence(option.value);
+                setSaveError(null);
+              }}
+            >
+              <Text
+                className="text-[13px] font-semibold"
+                style={{ color: selected ? selectedOptionText : theme.textSecondary }}
+              >
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {saveError && (
+        <Text accessibilityRole="alert" className="mt-3 text-[13px]" style={{ color: '#EF4444' }}>
+          {saveError}
+        </Text>
+      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Save obligation"
+        accessibilityState={{ disabled: isSaving }}
+        className="mt-5 flex-row items-center justify-center rounded-2xl py-4"
+        style={{ backgroundColor: theme.accent, opacity: isSaving ? 0.7 : 1 }}
+        disabled={isSaving}
+        onPress={() => void handleSave()}
+      >
+        {isSaving ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <Text className="text-[15px] font-bold text-white">Save obligation</Text>
+        )}
+      </Pressable>
+    </View>
+    <CategoryPickerSheet
+      ref={categorySheetRef}
+      selection={selection}
+      onSelect={(value) => {
+        setSelection(value);
+        setSaveError(null);
+        Keyboard.dismiss();
+        categorySheetRef.current?.dismiss();
+      }}
+      onClose={() => {
+        Keyboard.dismiss();
+        categorySheetRef.current?.dismiss();
+      }}
+    />
+    </>
+  );
 }
+
+// NativeWind's className doesn't reach BottomSheetTextInput, so inputs are styled here.
+const styles = StyleSheet.create({
+  amountInput: {
+    flex: 1,
+    minWidth: 0,
+    marginLeft: 6,
+    padding: 0,
+    fontSize: 24,
+    fontWeight: '700',
+    outlineWidth: 0,
+  },
+  input: {
+    width: '100%',
+    paddingHorizontal: 0,
+    paddingVertical: 2,
+    fontSize: 15,
+    fontWeight: '600',
+    outlineWidth: 0,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 52,
+  },
+});

@@ -22,6 +22,22 @@
     "web": {
       "bundler": "metro",
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-sqlite",
+      "./plugins/withDarkDatePicker",
+      [
+        "@react-native-community/datetimepicker",
+        {
+          "android": {
+            "datePicker": {
+              "colorAccent": {
+                "light": "#15803D"
+              }
+            }
+          }
+        }
+      ]
+    ]
   }
 }
