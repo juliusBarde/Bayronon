@@ -10,11 +10,11 @@ import type { CategorySelection } from '../../utils/category';
 import { addThousandsSeparators, getAmountCaret, sanitizeAmount } from '../../utils/amount';
 import { getDefaultPaymentPriority } from '../../utils/paymentPriority';
 import { formatLocalDate } from '../../utils/recurrence';
-import type { AmountVariability, NewObligation, ObligationTiming, PaymentPriority } from '../../models';
+import type { AmountVariability, NewObligation, Obligation, ObligationTiming, PaymentPriority } from '../../models';
 import { useObligationsStore } from '../../store/obligationsStore';
 import { CATEGORY_ICONS, SUBCATEGORY_ICONS } from './categoryIcons';
 import CategoryPickerSheet from './CategoryPickerSheet';
-import RecurrenceFields, { createRecurrenceDraft, toRecurrence } from './RecurrenceFields';
+import RecurrenceFields, { createRecurrenceDraft, toRecurrence, toRecurrenceDraft } from './RecurrenceFields';
 import type { RecurrenceDraft } from './RecurrenceFields';
 
 const AMOUNT_VARIABILITY_OPTIONS: { value: AmountVariability; label: string }[] = [
@@ -58,6 +58,8 @@ type Field = 'amount' | 'name' | 'dueDate';
 const Input = Platform.OS === 'web' ? TextInput : BottomSheetTextInput;
 
 interface ObligationFormProps {
+  /** Edits this obligation instead of adding one. Only read on mount. */
+  obligation?: Obligation;
   onSaved: () => void;
 }
 
@@ -86,20 +88,39 @@ function keepWebAmountCaret(target: unknown): void {
   queueMicrotask(() => input.setSelectionRange(caret, caret));
 }
 
-export default function ObligationForm({ onSaved }: ObligationFormProps) {
+// A one-time obligation can have no due date; otherwise the field starts on today.
+function getInitialDueDate(obligation?: Obligation): string {
+  if (obligation && (obligation.dueDate || !obligation.recurrence)) {
+    return obligation.dueDate ?? '';
+  }
+  return formatLocalDate(new Date());
+}
+
+export default function ObligationForm({ obligation, onSaved }: ObligationFormProps) {
   const isDark = useThemeStore((s) => s.isDark);
   const theme = isDark ? colors.dark : colors.light;
   const addObligation = useObligationsStore((s) => s.add);
+  const updateObligation = useObligationsStore((s) => s.update);
 
-  const [name, setName] = useState('');
-  const [amount, setAmount] = useState('');
-  const [amountVariability, setAmountVariability] = useState<AmountVariability>('fixed');
-  const [paymentPriorityOverride, setPaymentPriorityOverride] = useState<PaymentPriority | null>(null);
-  const [dueDate, setDueDate] = useState(() => formatLocalDate(new Date()));
+  const [name, setName] = useState(obligation?.name ?? '');
+  const [amount, setAmount] = useState(obligation ? (obligation.amountCents / 100).toFixed(2) : '');
+  const [amountVariability, setAmountVariability] = useState<AmountVariability>(
+    obligation?.amountVariability ?? 'fixed',
+  );
+  const [paymentPriorityOverride, setPaymentPriorityOverride] = useState<PaymentPriority | null>(
+    obligation?.paymentPriority ?? null,
+  );
+  const [dueDate, setDueDate] = useState(() => getInitialDueDate(obligation));
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [selection, setSelection] = useState<CategorySelection | null>(null);
-  const [isRecurring, setIsRecurring] = useState(false);
-  const [recurrenceDraft, setRecurrenceDraft] = useState<RecurrenceDraft | null>(null);
+  const [selection, setSelection] = useState<CategorySelection | null>(
+    obligation ? { category: obligation.category, subcategory: obligation.subcategory } : null,
+  );
+  const [isRecurring, setIsRecurring] = useState(Boolean(obligation?.recurrence));
+  const [recurrenceDraft, setRecurrenceDraft] = useState<RecurrenceDraft | null>(() =>
+    obligation?.recurrence
+      ? toRecurrenceDraft(obligation.recurrence, parseDueDate(obligation.dueDate ?? ''))
+      : null,
+  );
   const [focused, setFocused] = useState<Field | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -114,6 +135,7 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
     ? `${selectedCategory.label}${selection?.subcategory ? ` › ${selection.subcategory}` : ''}`
     : 'Select category';
   const paymentPriority = paymentPriorityOverride ?? getDefaultPaymentPriority(selection);
+  const saveLabel = obligation ? 'Save changes' : 'Save obligation';
 
   const surface = { backgroundColor: theme.card, borderColor: theme.cardBorder };
   const selectedOptionBackground = `${theme.accent}26`;
@@ -190,12 +212,21 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
     Keyboard.dismiss();
 
     try {
-      await addObligation(input);
+      if (obligation) {
+        await updateObligation(obligation, input);
+      } else {
+        await addObligation(input);
+      }
     } catch (error) {
       setSaveError(error instanceof Error ? `Unable to save obligation: ${error.message}` : 'Unable to save obligation.');
       return;
     } finally {
       setIsSaving(false);
+    }
+
+    if (obligation) {
+      onSaved();
+      return;
     }
 
     setName('');
@@ -472,7 +503,7 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
       )}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Save obligation"
+        accessibilityLabel={saveLabel}
         accessibilityState={{ disabled: isSaving }}
         className="mt-5 flex-row items-center justify-center rounded-2xl py-4"
         style={{ backgroundColor: theme.accent, opacity: isSaving ? 0.7 : 1 }}
@@ -482,7 +513,7 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
         {isSaving ? (
           <ActivityIndicator color="#FFFFFF" />
         ) : (
-          <Text className="text-[15px] font-bold text-white">Save obligation</Text>
+          <Text className="text-[15px] font-bold text-white">{saveLabel}</Text>
         )}
       </Pressable>
     </View>

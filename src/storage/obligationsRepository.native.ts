@@ -11,7 +11,7 @@ import type {
   SavedOccurrence,
   Weekday,
 } from '../models';
-import { getNextOccurrence } from '../utils/recurrence';
+import { getMonthsBetween, getNextOccurrence } from '../utils/recurrence';
 
 const DATABASE_NAME = 'bayronon.db';
 const DATABASE_VERSION = 5;
@@ -259,6 +259,63 @@ export async function createObligation(input: NewObligation): Promise<Obligation
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export async function updateObligation(obligation: Obligation, input: NewObligation): Promise<Obligation> {
+  const database = await getDatabase();
+  const today = new Date();
+  const now = today.toISOString();
+  const name = input.name.trim();
+
+  // Keep the original anchor unless the new due day falls before it.
+  let { firstDueDate } = obligation;
+  let addedMonths = 0;
+  if (input.recurrence?.type === 'monthly') {
+    const next = getNextOccurrence(input.recurrence, today);
+    if (firstDueDate === null || next < firstDueDate) {
+      addedMonths = firstDueDate === null ? 0 : getMonthsBetween(next, firstDueDate);
+      firstDueDate = next;
+    }
+  }
+
+  await database.withTransactionAsync(async () => {
+    const { changes } = await database.runAsync(
+      `UPDATE obligations SET
+        name = ?, amount_cents = ?, amount_variability = ?, payment_priority = ?, due_date = ?,
+        recurrence = ?, recurrence_weekday = ?, recurrence_month = ?, recurrence_day = ?,
+        first_due_date = ?, category = ?, subcategory = ?, updated_at = ?
+       WHERE id = ?`,
+      name,
+      input.amountCents,
+      input.amountVariability,
+      input.paymentPriority,
+      input.dueDate,
+      ...toRecurrenceValues(input.recurrence),
+      firstDueDate,
+      input.category,
+      input.subcategory,
+      now,
+      obligation.id,
+    );
+    if (changes !== 1) {
+      throw new Error('This obligation no longer exists.');
+    }
+    if (addedMonths > 0) {
+      await database.runAsync(
+        'UPDATE obligation_occurrences SET sequence_number = sequence_number + ? WHERE obligation_id = ?',
+        addedMonths,
+        obligation.id,
+      );
+    }
+  });
+
+  return { ...input, id: obligation.id, name, firstDueDate, createdAt: obligation.createdAt, updatedAt: now };
+}
+
+/** Saved occurrences are removed with the obligation by ON DELETE CASCADE. */
+export async function deleteObligation(id: number): Promise<void> {
+  const database = await getDatabase();
+  await database.runAsync('DELETE FROM obligations WHERE id = ?', id);
 }
 
 const OCCURRENCE_COLUMNS = `

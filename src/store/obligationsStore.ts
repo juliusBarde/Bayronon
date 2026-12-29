@@ -1,6 +1,11 @@
 import { create } from 'zustand';
 import type { NewObligation, Obligation } from '../models';
-import { createObligation, listObligations } from '../storage/obligationsRepository';
+import {
+  createObligation,
+  deleteObligation,
+  listObligations,
+  updateObligation,
+} from '../storage/obligationsRepository';
 import { getEffectiveDueDate } from '../utils/recurrence';
 
 interface ObligationsState {
@@ -10,6 +15,8 @@ interface ObligationsState {
   revision: number;
   load: () => Promise<void>;
   add: (input: NewObligation) => Promise<Obligation>;
+  update: (obligation: Obligation, input: NewObligation) => Promise<void>;
+  remove: (id: number) => Promise<void>;
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -70,5 +77,19 @@ export const useObligationsStore = create<ObligationsState>((set, get) => ({
       set({ error: errorMessage(error, 'Unable to save obligation') });
       throw error;
     }
+  },
+  update: async (obligation, input) => {
+    const updated = await updateObligation(obligation, input);
+    set((state) => ({
+      obligations: sortObligations(state.obligations.map((item) => (item.id === updated.id ? updated : item))),
+      revision: state.revision + 1,
+    }));
+  },
+  remove: async (id) => {
+    await deleteObligation(id);
+    set((state) => ({
+      obligations: state.obligations.filter((item) => item.id !== id),
+      revision: state.revision + 1,
+    }));
   },
 }));

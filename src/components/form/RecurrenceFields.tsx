@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import MaterialIcons from '@expo/vector-icons/build/MaterialIcons';
-import type { ObligationRecurrence, Weekday } from '../../models';
+import type { Obligation, ObligationRecurrence, Weekday } from '../../models';
 import { useThemeStore } from '../../store/themeStore';
 import { colors } from '../../theme/colors';
 import { MONTH_NAMES, WEEKDAY_NAMES } from '../../utils/recurrence';
@@ -36,6 +36,26 @@ export function createRecurrenceDraft(now: Date = new Date()): RecurrenceDraft {
     yearlyMonth: now.getMonth() + 1,
     yearlyDay: now.getDate(),
   };
+}
+
+/** Fills the draft from a saved schedule. Legacy rows take their missing day from defaultDate. */
+export function toRecurrenceDraft(
+  recurrence: NonNullable<Obligation['recurrence']>,
+  defaultDate: Date,
+): RecurrenceDraft {
+  const draft = createRecurrenceDraft(defaultDate);
+  switch (recurrence.type) {
+    case 'legacy':
+      return { ...draft, type: recurrence.frequency };
+    case 'daily':
+      return { ...draft, type: 'daily' };
+    case 'weekly':
+      return { ...draft, type: 'weekly', weekday: recurrence.weekday };
+    case 'monthly':
+      return { ...draft, type: 'monthly', dayOfMonth: recurrence.dayOfMonth };
+    case 'yearly':
+      return { ...draft, type: 'yearly', yearlyMonth: recurrence.month, yearlyDay: recurrence.dayOfMonth };
+  }
 }
 
 /** Returns null when the yearly day still needs a selection. */
