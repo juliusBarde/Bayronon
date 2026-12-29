@@ -7,6 +7,7 @@ import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useRef } from 'react';
@@ -86,6 +87,7 @@ export default function App() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
+    <SafeAreaProvider>
     <BottomSheetModalProvider>
     <NavigationContainer>
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -172,6 +174,7 @@ export default function App() {
     </NavigationContainer>
     <AddBottomSheet ref={addSheetRef} onClose={() => {}} />
     </BottomSheetModalProvider>
+    </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

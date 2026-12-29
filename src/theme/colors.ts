@@ -11,6 +11,7 @@ export const colors = {
     border: '#E4E4E7',
     cardBorder: '#E4E4E7',
     incomeColor: '#16A34A',
+    accent: '#4F46E5',
   },
     dark: {
     background: '#111418',
@@ -23,6 +24,7 @@ export const colors = {
     border: '#2B333C',
     cardBorder: '#252B31',
     incomeColor: '#4ADE80',
+    accent: '#22C55E',
   },
 } as const;
 
