@@ -32,6 +32,18 @@ export function formatLocalDate(value: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+/** Formats a stored YYYY-MM-DD date, e.g. 2027-01-15 becomes Jan 15, 2027. */
+export function formatDisplayDate(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return `${MONTH_NAMES[month - 1].slice(0, 3)} ${day}, ${year}`;
+}
+
+/** Formats the month of a stored YYYY-MM-DD date, e.g. January 2027. */
+export function formatMonth(date: string): string {
+  const [year, month] = date.split('-').map(Number);
+  return `${MONTH_NAMES[month - 1]} ${year}`;
+}
+
 // monthIndex may overflow past December; Date rolls it into the next year.
 function dateInMonth(year: number, monthIndex: number, dayOfMonth: number): Date {
   const lastDay = new Date(year, monthIndex + 1, 0).getDate();
@@ -64,6 +76,34 @@ export function getNextOccurrence(recurrence: ObligationRecurrence, now: Date = 
       );
     }
   }
+}
+
+/** Counts whole calendar months between two YYYY-MM-DD dates, ignoring the day. */
+export function getMonthsBetween(from: string, to: string): number {
+  const [fromYear, fromMonth] = from.split('-').map(Number);
+  const [toYear, toMonth] = to.split('-').map(Number);
+  return (toYear - fromYear) * 12 + (toMonth - fromMonth);
+}
+
+/**
+ * Returns the next monthly due dates on or after today. Sequence numbers count from firstDueDate,
+ * so an occurrence keeps its number as the window moves forward.
+ */
+export function getUpcomingMonthlyOccurrences(
+  dayOfMonth: number,
+  firstDueDate: string,
+  count: number,
+  now: Date = new Date(),
+): { sequenceNumber: number; dueDate: string }[] {
+  const next = getNextOccurrence({ type: 'monthly', dayOfMonth }, now);
+  const start = next > firstDueDate ? next : firstDueDate;
+  const [year, month] = start.split('-').map(Number);
+  const monthsElapsed = getMonthsBetween(firstDueDate, start);
+
+  return Array.from({ length: count }, (_, index) => ({
+    sequenceNumber: monthsElapsed + index + 1,
+    dueDate: formatLocalDate(dateInMonth(year, month - 1 + index, dayOfMonth)),
+  }));
 }
 
 /** One-time and legacy obligations use their stored date; scheduled ones use their next occurrence. */

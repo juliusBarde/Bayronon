@@ -42,6 +42,28 @@ export type NewObligation = ObligationDetails & ObligationTiming;
 export type Obligation = ObligationDetails &
   (ObligationTiming | LegacyTiming) & {
     id: number;
+    /** Anchors occurrence numbering. Null until the obligation repeats monthly. */
+    firstDueDate: string | null;
     createdAt: string;
     updatedAt: string;
+  };
+
+export type ResolvedStatus = 'paid' | 'skipped';
+
+export interface ObligationOccurrence {
+  id: number;
+  obligationId: number;
+  sequenceNumber: number;
+  dueDate: string;
+  status: 'pending' | ResolvedStatus;
+  paidAt: string | null;
+}
+
+/** Only paid and skipped occurrences are stored; pending ones are calculated from the schedule. */
+export type SavedOccurrence = ObligationOccurrence & { status: ResolvedStatus };
+
+/** A row in Bills. The id is null until the occurrence is paid or skipped. */
+export type Bill = Omit<ObligationOccurrence, 'id'> &
+  Pick<ObligationDetails, 'name' | 'amountCents' | 'category' | 'subcategory'> & {
+    id: number | null;
   };

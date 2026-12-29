@@ -1,16 +1,20 @@
 import * as SQLite from 'expo-sqlite';
 import type {
+  Bill,
   LegacyTiming,
   NewObligation,
   Obligation,
   ObligationDetails,
   ObligationRecurrence,
   ObligationTiming,
+  ResolvedStatus,
+  SavedOccurrence,
   Weekday,
 } from '../models';
+import { getNextOccurrence } from '../utils/recurrence';
 
 const DATABASE_NAME = 'bayronon.db';
-const DATABASE_VERSION = 3;
+const DATABASE_VERSION = 5;
 
 interface ObligationRow extends ObligationDetails {
   id: number;
@@ -19,6 +23,7 @@ interface ObligationRow extends ObligationDetails {
   recurrenceWeekday: number | null;
   recurrenceMonth: number | null;
   recurrenceDay: number | null;
+  firstDueDate: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -30,6 +35,7 @@ async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
     databasePromise = SQLite.openDatabaseAsync(DATABASE_NAME)
       .then(async (database) => {
         await migrateDatabase(database);
+        await database.execAsync('PRAGMA foreign_keys = ON');
         return database;
       })
       .catch((error: unknown) => {
@@ -53,7 +59,8 @@ async function migrateDatabase(database: SQLite.SQLiteDatabase): Promise<void> {
     return;
   }
 
-  if (![0, 1, 2].includes(currentVersion)) {
+  // Version 4 only shipped in development builds, with an unused payments table that is left in place.
+  if (![0, 1, 2, 3, 4].includes(currentVersion)) {
     throw new Error(`No database migration exists from version ${currentVersion}.`);
   }
 
@@ -116,6 +123,19 @@ async function migrateDatabase(database: SQLite.SQLiteDatabase): Promise<void> {
         CREATE INDEX obligations_due_date_idx ON obligations (due_date);
       `);
     }
+    await database.execAsync(`
+      ALTER TABLE obligations ADD COLUMN first_due_date TEXT;
+      CREATE TABLE obligation_occurrences (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        obligation_id INTEGER NOT NULL REFERENCES obligations (id) ON DELETE CASCADE,
+        sequence_number INTEGER NOT NULL CHECK (sequence_number >= 1),
+        due_date TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('paid', 'skipped')),
+        paid_at TEXT,
+        CHECK ((status = 'paid') = (paid_at IS NOT NULL)),
+        UNIQUE (obligation_id, due_date)
+      );
+    `);
     await database.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
   });
 }
@@ -152,6 +172,12 @@ function toTiming(row: ObligationRow): ObligationTiming | LegacyTiming {
 }
 
 function toObligation(row: ObligationRow): Obligation {
+  const timing = toTiming(row);
+  // Monthly obligations saved before first_due_date existed derive it from their creation date.
+  const firstDueDate =
+    row.firstDueDate ??
+    (timing.recurrence?.type === 'monthly' ? getNextOccurrence(timing.recurrence, new Date(row.createdAt)) : null);
+
   return {
     id: row.id,
     name: row.name,
@@ -160,9 +186,10 @@ function toObligation(row: ObligationRow): Obligation {
     paymentPriority: row.paymentPriority,
     category: row.category,
     subcategory: row.subcategory,
+    firstDueDate,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    ...toTiming(row),
+    ...timing,
   };
 }
 
@@ -180,6 +207,7 @@ export async function listObligations(): Promise<Obligation[]> {
       recurrence_weekday AS recurrenceWeekday,
       recurrence_month AS recurrenceMonth,
       recurrence_day AS recurrenceDay,
+      first_due_date AS firstDueDate,
       category,
       subcategory,
       created_at AS createdAt,
@@ -202,17 +230,21 @@ function toRecurrenceValues(recurrence: ObligationRecurrence | null): (string | 
 
 export async function createObligation(input: NewObligation): Promise<Obligation> {
   const database = await getDatabase();
-  const now = new Date().toISOString();
+  const today = new Date();
+  const now = today.toISOString();
+  const { recurrence } = input;
+  const firstDueDate = recurrence?.type === 'monthly' ? getNextOccurrence(recurrence, today) : null;
   const result = await database.runAsync(
     `INSERT INTO obligations
-      (name, amount_cents, amount_variability, payment_priority, due_date, recurrence, recurrence_weekday, recurrence_month, recurrence_day, category, subcategory, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (name, amount_cents, amount_variability, payment_priority, due_date, recurrence, recurrence_weekday, recurrence_month, recurrence_day, first_due_date, category, subcategory, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.name.trim(),
     input.amountCents,
     input.amountVariability,
     input.paymentPriority,
     input.dueDate,
-    ...toRecurrenceValues(input.recurrence),
+    ...toRecurrenceValues(recurrence),
+    firstDueDate,
     input.category,
     input.subcategory,
     now,
@@ -223,7 +255,47 @@ export async function createObligation(input: NewObligation): Promise<Obligation
     ...input,
     id: result.lastInsertRowId,
     name: input.name.trim(),
+    firstDueDate,
     createdAt: now,
     updatedAt: now,
   };
+}
+
+const OCCURRENCE_COLUMNS = `
+  id,
+  obligation_id AS obligationId,
+  sequence_number AS sequenceNumber,
+  due_date AS dueDate,
+  status,
+  paid_at AS paidAt
+`;
+
+export async function listOccurrences(): Promise<SavedOccurrence[]> {
+  const database = await getDatabase();
+  return database.getAllAsync<SavedOccurrence>(`SELECT ${OCCURRENCE_COLUMNS} FROM obligation_occurrences`);
+}
+
+/** Saves a bill as paid or skipped. If it was already saved, the stored occurrence is kept and returned. */
+export async function saveOccurrence(bill: Bill, status: ResolvedStatus): Promise<SavedOccurrence> {
+  const database = await getDatabase();
+  await database.runAsync(
+    `INSERT INTO obligation_occurrences (obligation_id, sequence_number, due_date, status, paid_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (obligation_id, due_date) DO NOTHING`,
+    bill.obligationId,
+    bill.sequenceNumber,
+    bill.dueDate,
+    status,
+    status === 'paid' ? new Date().toISOString() : null,
+  );
+
+  const occurrence = await database.getFirstAsync<SavedOccurrence>(
+    `SELECT ${OCCURRENCE_COLUMNS} FROM obligation_occurrences WHERE obligation_id = ? AND due_date = ?`,
+    bill.obligationId,
+    bill.dueDate,
+  );
+  if (!occurrence) {
+    throw new Error('The bill was not found after saving.');
+  }
+  return occurrence;
 }

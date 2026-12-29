@@ -164,9 +164,8 @@ export default function App() {
           name="Bills"
           component={BillsScreen}
           options={{
-            tabBarLabel: 'More',
             tabBarIcon: ({ color, size }) => (
-              <MaterialIcons name="more-horiz" style={{ color, fontSize: size }} />
+              <MaterialIcons name="receipt-long" style={{ color, fontSize: size }} />
             ),
           }}
         />
