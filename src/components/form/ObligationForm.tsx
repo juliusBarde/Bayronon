@@ -7,19 +7,15 @@ import { useThemeStore } from '../../store/themeStore';
 import { colors } from '../../theme/colors';
 import { OBLIGATION_CATEGORIES } from '../../utils/category';
 import type { CategorySelection } from '../../utils/category';
-import type { Recurrence } from '../../utils/constants';
 import { addThousandsSeparators, getAmountCaret, sanitizeAmount } from '../../utils/amount';
 import { getDefaultPaymentPriority } from '../../utils/paymentPriority';
-import type { AmountVariability, NewObligation, PaymentPriority } from '../../models';
+import { formatLocalDate } from '../../utils/recurrence';
+import type { AmountVariability, NewObligation, ObligationTiming, PaymentPriority } from '../../models';
 import { useObligationsStore } from '../../store/obligationsStore';
 import { CATEGORY_ICONS, SUBCATEGORY_ICONS } from './categoryIcons';
 import CategoryPickerSheet from './CategoryPickerSheet';
-
-const RECURRENCE_OPTIONS: { value: Recurrence['type']; label: string }[] = [
-  { value: 'weekly', label: 'Weekly' },
-  { value: 'monthly', label: 'Monthly' },
-  { value: 'yearly', label: 'Yearly' },
-];
+import RecurrenceFields, { createRecurrenceDraft, toRecurrence } from './RecurrenceFields';
+import type { RecurrenceDraft } from './RecurrenceFields';
 
 const AMOUNT_VARIABILITY_OPTIONS: { value: AmountVariability; label: string }[] = [
   { value: 'fixed', label: 'Fixed' },
@@ -82,13 +78,6 @@ function parseDueDate(value: string): Date {
   return new Date();
 }
 
-function formatDueDate(value: Date): string {
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, '0');
-  const day = String(value.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 // Browsers move the caret to the end when separators change the value, so put it back afterwards.
 function keepWebAmountCaret(target: unknown): void {
   const input = target as HTMLInputElement;
@@ -106,14 +95,16 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
   const [amount, setAmount] = useState('');
   const [amountVariability, setAmountVariability] = useState<AmountVariability>('fixed');
   const [paymentPriorityOverride, setPaymentPriorityOverride] = useState<PaymentPriority | null>(null);
-  const [dueDate, setDueDate] = useState('');
+  const [dueDate, setDueDate] = useState(() => formatLocalDate(new Date()));
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selection, setSelection] = useState<CategorySelection | null>(null);
-  const [recurrence, setRecurrence] = useState<Recurrence['type']>('monthly');
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [recurrenceDraft, setRecurrenceDraft] = useState<RecurrenceDraft | null>(null);
   const [focused, setFocused] = useState<Field | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const categorySheetRef = useRef<BottomSheetModal>(null);
+  const webDueDateRef = useRef<HTMLInputElement>(null);
   const selectedCategory = OBLIGATION_CATEGORIES.find((option) => option.value === selection?.category);
   const categoryIcon = CATEGORY_ICONS[selection?.category ?? 'other'];
   const categoryIconName = selection?.subcategory
@@ -166,9 +157,22 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
       return;
     }
 
-    if (normalizedDueDate && !isValidDueDate(normalizedDueDate)) {
-      setSaveError('Enter a valid due date in YYYY-MM-DD format.');
-      return;
+    let timing: ObligationTiming;
+    if (isRecurring && recurrenceDraft) {
+      const recurrence = toRecurrence(recurrenceDraft);
+      if (!recurrence) {
+        setSaveError('Select the day this repeats every year.');
+        return;
+      }
+      timing = { dueDate: null, recurrence };
+    } else {
+      // A partly typed web date reports an empty value, so it would otherwise save as no due date.
+      const isIncomplete = webDueDateRef.current?.validity.badInput ?? false;
+      if (isIncomplete || (normalizedDueDate && !isValidDueDate(normalizedDueDate))) {
+        setSaveError('Enter a complete due date, or clear it.');
+        return;
+      }
+      timing = { dueDate: normalizedDueDate || null, recurrence: null };
     }
 
     const input: NewObligation = {
@@ -176,10 +180,9 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
       amountCents,
       amountVariability,
       paymentPriority,
-      dueDate: normalizedDueDate || null,
-      recurrence,
       category: selection.category,
       subcategory: selection.subcategory,
+      ...timing,
     };
 
     setIsSaving(true);
@@ -199,10 +202,11 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
     setAmount('');
     setAmountVariability('fixed');
     setPaymentPriorityOverride(null);
-    setDueDate('');
+    setDueDate(formatLocalDate(new Date()));
     setShowDatePicker(false);
     setSelection(null);
-    setRecurrence('monthly');
+    setIsRecurring(false);
+    setRecurrenceDraft(null);
     onSaved();
   };
 
@@ -319,23 +323,56 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
             />
           </View>
         </View>
-        <View style={[styles.divider, { backgroundColor: theme.border }]} />
+      </View>
+
+      <RecurrenceFields
+        enabled={isRecurring}
+        draft={recurrenceDraft}
+        onEnabledChange={(enabled) => {
+          setIsRecurring(enabled);
+          if (enabled) {
+            setRecurrenceDraft((current) => current ?? createRecurrenceDraft());
+          }
+          setShowDatePicker(false);
+          setSaveError(null);
+        }}
+        onDraftChange={(draft) => {
+          setRecurrenceDraft(draft);
+          setSaveError(null);
+        }}
+      >
         <View className="flex-row items-center py-3">
           {fieldIcon('dueDate', 'event')}
           <View className="ml-3 flex-1">
             <Text className="text-[11px] font-medium" style={{ color: theme.textSecondary }}>Due date</Text>
             {Platform.OS === 'web' ? (
-              <Input
-                {...inputProps('dueDate')}
-                accessibilityLabel="Due date"
-                style={[styles.input, { color: theme.text }]}
-                placeholder="YYYY-MM-DD"
-                keyboardType="numbers-and-punctuation"
-                maxLength={10}
+              <input
+                ref={webDueDateRef}
+                type="date"
+                aria-label="Due date"
+                max="9999-12-31"
                 value={dueDate}
-                onChangeText={(text) => {
-                  setDueDate(text);
+                onChange={(event) => {
+                  setDueDate(event.currentTarget.value);
                   setSaveError(null);
+                }}
+                onClick={(event) => event.currentTarget.showPicker?.()}
+                onFocus={() => setFocused('dueDate')}
+                onBlur={() => setFocused(null)}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '2px 0',
+                  border: 0,
+                  outline: 'none',
+                  background: 'transparent',
+                  color: dueDate ? theme.text : theme.textTertiary,
+                  colorScheme: isDark ? 'dark' : 'light',
+                  accentColor: theme.accent,
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                  fontSize: 15,
+                  fontWeight: 600,
                 }}
               />
             ) : (
@@ -361,7 +398,7 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
                     mode="date"
                     display="default"
                     onValueChange={(_, selectedDate) => {
-                      setDueDate(formatDueDate(selectedDate));
+                      setDueDate(formatLocalDate(selectedDate));
                       setSaveError(null);
                       setShowDatePicker(false);
                     }}
@@ -372,7 +409,7 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
             )}
           </View>
         </View>
-      </View>
+      </RecurrenceFields>
 
       <View className="mb-3 mt-6">
         <Text className="text-[15px] font-bold" style={{ color: theme.text }}>Can this be paid late?</Text>
@@ -423,34 +460,6 @@ export default function ObligationForm({ onSaved }: ObligationFormProps) {
                 size={22}
                 color={selected ? theme.accent : theme.textTertiary}
               />
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <Text className="mb-3 mt-6 text-[15px] font-bold" style={{ color: theme.text }}>Repeats</Text>
-      <View className="flex-row rounded-2xl border p-1" style={surface}>
-        {RECURRENCE_OPTIONS.map((option) => {
-          const selected = recurrence === option.value;
-          return (
-            <Pressable
-              key={option.value}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              aria-selected={selected}
-              className="flex-1 items-center rounded-xl py-2.5"
-              style={{ backgroundColor: selected ? selectedOptionBackground : 'transparent' }}
-              onPress={() => {
-                setRecurrence(option.value);
-                setSaveError(null);
-              }}
-            >
-              <Text
-                className="text-[13px] font-semibold"
-                style={{ color: selected ? selectedOptionText : theme.textSecondary }}
-              >
-                {option.label}
-              </Text>
             </Pressable>
           );
         })}
@@ -513,9 +522,5 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     outlineWidth: 0,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: 52,
   },
 });

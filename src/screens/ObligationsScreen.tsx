@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, ScrollView, Text, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/build/MaterialIcons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useThemeStore } from '../store/themeStore';
@@ -7,7 +7,22 @@ import { useObligationsStore } from '../store/obligationsStore';
 import { colors } from '../theme/colors';
 import { OBLIGATION_CATEGORIES } from '../utils/category';
 import { CATEGORY_ICONS, SUBCATEGORY_ICONS } from '../components/form/categoryIcons';
+import type { Obligation } from '../models';
 import { formatCents } from '../utils/amount';
+import { getEffectiveDueDate } from '../utils/recurrence';
+
+function timingLabel(obligation: Obligation): string {
+  const { recurrence } = obligation;
+  const date = getEffectiveDueDate(obligation);
+
+  if (!recurrence) {
+    return date ? `Due ${date}` : 'No due date';
+  }
+  if (recurrence.type === 'legacy') {
+    return `${date ? `Due ${date} · ` : ''}Repeats ${recurrence.frequency}`;
+  }
+  return `Next due ${date} · Repeats ${recurrence.type}`;
+}
 
 export default function ObligationsScreen() {
   const isDark = useThemeStore((s) => s.isDark);
@@ -20,6 +35,13 @@ export default function ObligationsScreen() {
   useFocusEffect(
     useCallback(() => {
       void load();
+      // Next due dates move with the calendar, so refresh when the app is reopened on a later day.
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') {
+          void load();
+        }
+      });
+      return () => subscription.remove();
     }, [load]),
   );
 
@@ -97,8 +119,7 @@ export default function ObligationsScreen() {
                 {obligation.subcategory ? ` · ${obligation.subcategory}` : ''}
               </Text>
               <Text className="mt-1 text-[11px]" style={{ color: theme.textTertiary }}>
-                {obligation.dueDate ? `Due ${obligation.dueDate} · ` : ''}
-                Repeats {obligation.recurrence}
+                {timingLabel(obligation)}
               </Text>
             </View>
             <Text className="ml-3 text-[15px] font-bold" style={{ color: theme.text }}>

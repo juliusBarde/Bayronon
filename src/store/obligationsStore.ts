@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { NewObligation, Obligation } from '../models';
 import { createObligation, listObligations } from '../storage/obligationsRepository';
+import { getEffectiveDueDate } from '../utils/recurrence';
 
 interface ObligationsState {
   obligations: Obligation[];
@@ -16,14 +17,17 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 function sortObligations(obligations: Obligation[]): Obligation[] {
+  const now = new Date();
   return [...obligations].sort((left, right) => {
-    if (left.dueDate && right.dueDate) {
-      return left.dueDate.localeCompare(right.dueDate) || right.id - left.id;
+    const leftDate = getEffectiveDueDate(left, now);
+    const rightDate = getEffectiveDueDate(right, now);
+    if (leftDate && rightDate) {
+      return leftDate.localeCompare(rightDate) || right.id - left.id;
     }
-    if (left.dueDate) {
+    if (leftDate) {
       return -1;
     }
-    if (right.dueDate) {
+    if (rightDate) {
       return 1;
     }
     return right.id - left.id;
@@ -39,7 +43,7 @@ export const useObligationsStore = create<ObligationsState>((set, get) => ({
     const revision = get().revision;
     set({ isLoading: true, error: null });
     try {
-      const obligations = await listObligations();
+      const obligations = sortObligations(await listObligations());
       set((state) => state.revision === revision
         ? { obligations, isLoading: false, error: null }
         : { isLoading: false });
