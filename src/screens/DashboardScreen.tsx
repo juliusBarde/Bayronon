@@ -98,14 +98,6 @@ const DashboardScreen = () => {
 
         </View>
         <UpcomingBills />
-        <Button
-          title="Press Me"
-          color="#841584"
-          onPress={() => {
-            console.log('Button pressed!', isDark);
-            useThemeStore.setState({ isDark: !isDark });
-          }}
-        />
       </View>
     </ScrollView>
 
